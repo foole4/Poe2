@@ -1,0 +1,8 @@
+# Keep build outputs and embedded data out of code navigation.
+bin/
+obj/
+graphify-out/
+*.g.cs
+*.generated.cs
+*.json
+*.png
