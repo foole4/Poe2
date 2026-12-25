@@ -35,6 +35,80 @@ Poe2Live.CollectSheetField(sheetFields, "Chat", "123");
 Check(sheetFields.Count == 3 && sheetFields["Dexterity"] == "135" && sheetFields["Сопротивление огню"] == "75%" &&
     sheetFields["Ascendancy"] == "Титан", "Only recognized character sheet data is exported");
 
+var stats = new Dictionary<string, string>();
+const string monkMeta = "Metadata/Characters/DexInt/DexIntFour";
+Check(Poe2Live.ResolveStatsClass(monkMeta, stats) == "Monk" && !stats.ContainsKey("Ascendancy"),
+    "Stats translates DexInt without assuming an ascendancy");
+Poe2Live.CollectSheetField(stats, "Ascendancy: invoker", null);
+Check(Poe2Live.ResolveStatsClass(monkMeta, stats) == "Monk" && stats["Ascendancy"] == "Invoker",
+    "English inline ascendancy");
+stats.Clear();
+Poe2Live.CollectSheetField(stats, "Класс:", "Монах");
+Poe2Live.CollectSheetField(stats, "Класс восхождения", "Служитель Чаюлы");
+Check(Poe2Live.ResolveStatsClass(monkMeta, stats) == "Монах" && stats["Ascendancy"] == "Служитель Чаюлы",
+    "Russian class and ascendancy labels");
+stats.Clear();
+Check(Poe2Live.ResolveStatsClass("Metadata/Characters/Int/Unknown", stats) == null &&
+    Poe2Live.ResolveStatsClass("Metadata/Characters/Int/Witch", stats) == "Witch", "Shared group needs additional evidence");
+Poe2Live.CollectSheetField(stats, "Class", "Sorceress");
+Poe2Live.CollectSheetField(stats, "Ascendancy", "Chronomancer");
+Check(Poe2Live.ResolveStatsClass("Metadata/Characters/Int/Unknown", stats) == "Sorceress" &&
+    stats["Ascendancy"] == "Chronomancer", "English sheet disambiguates Int");
+stats.Clear();
+Poe2Live.CollectSheetField(stats, "Класс", "Неизвестно");
+Poe2Live.CollectSheetField(stats, "Возвышение", "Неизвестно");
+Check(Poe2Live.ResolveStatsClass("Metadata/Characters/Future/New", stats) == null && stats.Count == 0,
+    "Unknown class and ascendancy are not exported");
+Poe2Live.CollectSheetField(stats, "Ascendancy", "Titan");
+Check(Poe2Live.ResolveStatsClass(monkMeta, stats) == "Monk" && !stats.ContainsKey("Ascendancy"),
+    "Unrelated ascendancy rejected");
+Poe2Live.CollectSheetField(stats, "Ascendancy", "Invoker");
+Poe2Live.CollectSheetField(stats, "Ascendancy", "Acolyte of Chayula");
+Check(Poe2Live.ResolveStatsClass(monkMeta, stats) == "Monk" && !stats.ContainsKey("Ascendancy"),
+    "Conflicting ascendancies rejected");
+
+foreach (var title in new[] { "Witchhunter", "Gemling Legionnaire", "Tactician", "Охотник на ведьм", "Тактик" })
+{
+    var panel = new Dictionary<string, string>();
+    stats.Clear();
+    Poe2Live.CollectSheetField(panel, title == "Tactician" ? title : "Level 32 " + title.ToUpperInvariant(), null);
+    Poe2Live.MergeStatsPanel(stats, panel);
+    Check(stats.Count == 0, "Isolated title is not a character panel");
+    Poe2Live.CollectSheetField(panel, "Energy Shield", "14");
+    Poe2Live.CollectSheetField(panel, "Spirit", "108");
+    Poe2Live.CollectSheetField(panel, "Armour", "0%");
+    Poe2Live.MergeStatsPanel(stats, panel);
+    Check(Poe2Live.ResolveStatsClass("Metadata/Characters/StrDex/StrDexFour", stats) != null &&
+        stats["Ascendancy"] == title, "Mercenary title with defensive sheet rows");
+}
+
+foreach (var (header, expected) in new[] { ("Level 94 Martial Artist", "Martial Artist"),
+    ("Invoker · Level 94", "Invoker"), ("Уровень 94 Служитель Чаюлы", "Служитель Чаюлы") })
+{
+    stats.Clear();
+    var panel = new Dictionary<string, string> { ["PlayerName"] = "matched" };
+    Poe2Live.CollectSheetField(panel, header, null);
+    Poe2Live.MergeStatsPanel(stats, panel);
+    Check(Poe2Live.ResolveStatsClass(monkMeta, stats) != null && stats["Ascendancy"] == expected &&
+        Poe2Live.TakeSheetLevel(stats) == 94, "Named character header without unrelated attributes");
+}
+foreach (var title in new[] { "New Test Path", "Новый путь" })
+{
+    stats.Clear();
+    var panel = new Dictionary<string, string>();
+    Poe2Live.CollectStatsLabel(panel, "Ascendancy", title);
+    Poe2Live.CollectSheetField(panel, "Level 94", null);
+    Poe2Live.MergeStatsPanel(stats, panel);
+    Check(stats.Count == 0, "No new title from an unrelated panel");
+    panel["PlayerName"] = "matched";
+    Poe2Live.MergeStatsPanel(stats, panel);
+    Poe2Live.ResolveStatsClass(monkMeta, stats);
+    Check(stats["Ascendancy"] == title, "New labeled title requires matching character and valid level");
+}
+stats.Clear();
+Poe2Live.CollectSheetField(stats, "Level 117", null);
+Check(Poe2Live.TakeSheetLevel(stats) == null, "Invalid level rejected");
+
 // Steam 27464856, I Want Exalted / I Have Chaos. Unpriced remainder excluded.
 var offers = ExchangeGuide.Ladder([
     new Entry(164, 1, 164), new Entry(324, 1, 2592), new Entry(163, 1, 652),

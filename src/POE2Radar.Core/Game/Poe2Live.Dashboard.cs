@@ -16,7 +16,7 @@ public sealed partial class Poe2Live
     {
         ref var cached = ref _dashboardCache[inventory ? 0 : 1];
         var now = Environment.TickCount64;
-        if (cached.Time != 0 && now - cached.Time < 500) return cached.Data;
+        if (inventory && cached.Time != 0 && now - cached.Time < 500) return cached.Data;
         if (!TryResolve(out var game, out var area, out var player)) return null;
         var name = PlayerName(player);
         object result;
@@ -27,13 +27,13 @@ public sealed partial class Poe2Live
         }
         else
         {
-            var meta = ReadMetadata(player).Split('/');
-            var characterClass = meta is ["Metadata", "Characters", var id, ..] ? id : null;
-            var sheet = ReadSheet(game);
+            var sheet = ReadSheet(game, name);
+            var characterClass = ResolveStatsClass(ReadMetadata(player), sheet);
+            var level = TakeSheetLevel(sheet);
             var pos = PlayerGrid(player);
             result = new
             {
-                name, characterClass, level = PlayerLevel(player), league = LeagueName(area),
+                name, characterClass, level, league = LeagueName(area),
                 vitals = PlayerVitals(player), area = AreaName(area), code = AreaCode(area),
                 areaLevel = AreaLevel(area), x = pos?.X, y = pos?.Y, sheet
             };
@@ -118,42 +118,188 @@ public sealed partial class Poe2Live
     {
         var match = SheetField.Match(label);
         if (!match.Success && value != null) match = SheetField.Match(label + " " + value);
-        if (match.Success) fields.TryAdd(match.Groups[1].Value, match.Groups[2].Value);
-        if (label is "Titan" or "Warbringer" or "Smith of Kitava" or "Deadeye" or "Pathfinder" or
-            "Invoker" or "Acolyte of Chayula" or "Blood Mage" or "Infernalist" or "Lich" or
-            "Stormweaver" or "Chronomancer" or "Witchhunter" or "Gemling Legionnaire" or
-            "Tactician" or "Amazon" or "Ritualist" or "Shaman" or "Oracle" or "Disciple of Varashta" or
-            "Титан" or "Вестник войны" or "Кузнец Китавы" or "Снайпер" or "Следопыт" or "Призыватель" or
-            "Служитель Чаюлы" or "Маг крови" or "Инферналист" or "Лич" or "Ткач бурь" or "Хрономант" or
-            "Охотник на ведьм" or "Легионер-самоцветчик" or "Тактик" or "Амазонка" or "Ритуалист" or "Шаман" or "Оракул")
-            fields.TryAdd("Ascendancy", label);
+        if (match.Success)
+        {
+            fields.TryAdd(match.Groups[1].Value, match.Groups[2].Value);
+            return;
+        }
+
+        // Read only known values. The UI walk also visits chat, other players and skill trees.
+        var parts = label.Split(':', 2, StringSplitOptions.TrimEntries);
+        var key = parts[0].ToLowerInvariant() switch
+        {
+            "class" or "класс" => "Class",
+            "ascendancy" or "ascendancy class" or "возвышение" or "восхождение" or "класс восхождения" => "Ascendancy",
+            _ => null
+        };
+        if (key == null)
+        {
+            if (value == null)
+            {
+                var header = SheetLevel.Match(label);
+                var title = header.Success ? header.Groups["title"].Value.Trim() : label;
+                if (header.Success && (title.Length == 0 || StatsClasses.Any(c =>
+                    c.Names.Contains(title, StringComparer.OrdinalIgnoreCase) ||
+                    c.Ascendancies.Contains(title, StringComparer.OrdinalIgnoreCase))))
+                {
+                    var level = header.Groups["level"].Value;
+                    if (!fields.TryAdd("Level", level) && fields["Level"] != level) fields["Level"] = "";
+                }
+                foreach (var entry in StatsClasses)
+                {
+                    var known = entry.Ascendancies.FirstOrDefault(n => n.Equals(title, StringComparison.OrdinalIgnoreCase));
+                    if (known == null) continue;
+                    if (!fields.TryAdd("Ascendancy", known) && fields["Ascendancy"] != known)
+                        fields["Ascendancy"] = "";
+                    break;
+                }
+            }
+            return;
+        }
+        var text = parts.Length == 2 && parts[1].Length > 0 ? parts[1] : value?.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        foreach (var entry in StatsClasses)
+        {
+            var names = key == "Class" ? entry.Names : entry.Ascendancies;
+            var known = names.FirstOrDefault(n => n.Equals(text, StringComparison.OrdinalIgnoreCase));
+            if (known == null) continue;
+            if (!fields.TryAdd(key, known) && fields[key] != known) fields[key] = ""; // conflicting labels
+            return;
+        }
     }
 
-    private Dictionary<string, string> ReadSheet(nint game)
+    // Attribute groups are shared (notably Dex and Int). Never derive an ascendancy from a group.
+    private static readonly (string Group, string[] Names, string[] Ascendancies)[] StatsClasses =
+    [
+        ("DexInt", ["Monk", "Монах"], ["Invoker", "Acolyte of Chayula", "Martial Artist", "Призыватель", "Пробудитель", "Служитель Чаюлы", "Послушник Чаюлы"]),
+        ("Str", ["Warrior", "Воин"], ["Titan", "Warbringer", "Smith of Kitava", "Титан", "Вестник войны", "Кузнец Китавы"]),
+        ("StrDex", ["Mercenary", "Наёмник", "Наемник"], ["Witchhunter", "Gemling Legionnaire", "Tactician", "Охотник на ведьм", "Легионер-самоцветчик", "Тактик"]),
+        ("StrInt", ["Druid", "Друид"], ["Shaman", "Oracle", "Шаман", "Оракул"]),
+        ("Dex", ["Ranger", "Охотница"], ["Deadeye", "Pathfinder", "Снайпер", "Следопыт"]),
+        ("Dex", ["Huntress", "Амазонка"], ["Amazon", "Ritualist", "Амазонка", "Ритуалист"]),
+        ("Int", ["Witch", "Ведьма"], ["Blood Mage", "Infernalist", "Lich", "Маг крови", "Инферналист", "Лич"]),
+        ("Int", ["Sorceress", "Чародейка"], ["Stormweaver", "Chronomancer", "Disciple of Varashta", "Ткач бурь", "Хрономант", "Ученица Варашты"])
+    ];
+
+    public static string? ResolveStatsClass(string metadata, Dictionary<string, string> sheet)
+    {
+        sheet.Remove("LabeledTitle", out var labeled);
+        sheet.Remove("Class", out var visible);
+        sheet.Remove("Ascendancy", out var ascendancy);
+        var parts = metadata.Split('/');
+        if (parts is not ["Metadata", "Characters", var group, ..]) return null;
+        var candidates = StatsClasses.Where(c => c.Group.Equals(group, StringComparison.OrdinalIgnoreCase) ||
+            c.Names.Contains(group, StringComparer.OrdinalIgnoreCase)).ToArray();
+        var variant = parts.Length > 3 ? parts[3] : null;
+        var named = candidates.Where(c => c.Names.Contains(variant, StringComparer.OrdinalIgnoreCase)).ToArray();
+        if (named.Length == 1) candidates = named;
+        if (!string.IsNullOrEmpty(visible))
+            candidates = candidates.Where(c => c.Names.Contains(visible)).ToArray();
+        if (visible == "") return null;
+        if (labeled != null && ascendancy != null && !labeled.Equals(ascendancy, StringComparison.OrdinalIgnoreCase))
+            ascendancy = "";
+        if (ascendancy == null && !string.IsNullOrEmpty(labeled) && candidates.Length == 1 &&
+            !StatsClasses.Any(c => c.Names.Concat(c.Ascendancies).Contains(labeled, StringComparer.OrdinalIgnoreCase)))
+            sheet["Ascendancy"] = labeled;
+        if (!string.IsNullOrEmpty(ascendancy))
+        {
+            var owner = candidates.Where(c => c.Ascendancies.Contains(ascendancy)).ToArray();
+            if (owner.Length == 1)
+            {
+                sheet["Ascendancy"] = ascendancy;
+                return visible ?? owner[0].Names[char.IsAscii(ascendancy[0]) ? 0 : 1];
+            }
+        }
+        return candidates.Length == 1 ? visible ?? candidates[0].Names[0] : null;
+    }
+
+    private static readonly Regex SheetLevel = new(
+        @"^(?:(?<title>.+?)[\s,:·-]+)?(?:Level|Уровень)\s*:?\s*(?<level>[1-9]\d?|100)(?:[\s,:·-]+(?<title>.+))?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex TitleWords = new(
+        @"^\p{L}+[\p{L}’\x27-]*(?: [\p{L}’\x27-]+){0,4}$", RegexOptions.CultureInvariant);
+
+    // Accept new localized names only from a labeled row in the player's own level panel.
+    public static void CollectStatsLabel(Dictionary<string, string> panel, string label, string? value)
+    {
+        var parts = label.Split(':', 2, StringSplitOptions.TrimEntries);
+        if (parts[0].ToLowerInvariant() is not ("ascendancy" or "ascendancy class" or "восхождение" or "возвышение" or "класс восхождения")) return;
+        var text = parts.Length == 2 && parts[1].Length > 0 ? parts[1] : value?.Trim();
+        if (string.IsNullOrEmpty(text) || text.Length > 48 || !TitleWords.IsMatch(text) ||
+            text.ToLowerInvariant() is "unknown" or "none" or "нет" or "неизвестно" or "не определено") return;
+        if (!panel.TryAdd("LabeledTitle", text) && !panel["LabeledTitle"].Equals(text, StringComparison.OrdinalIgnoreCase))
+            panel["LabeledTitle"] = "";
+    }
+
+    public static int? TakeSheetLevel(Dictionary<string, string> fields) =>
+        fields.Remove("Level", out var raw) && int.TryParse(raw, out var n) && n is >= 1 and <= 100 ? n : null;
+
+    public static void MergeStatsPanel(Dictionary<string, string> fields, Dictionary<string, string> panel)
+    {
+        var named = panel.ContainsKey("PlayerName");
+        var hasStats = panel.Count(kv => kv.Key is not ("Class" or "Ascendancy" or "Level" or "PlayerName" or "LabeledTitle")) >= 2;
+        if (!named && !hasStats) return;
+        if (panel.TryGetValue("Level", out var level) && !fields.TryAdd("Level", level) && fields["Level"] != level)
+            fields["Level"] = "";
+        if (named && panel.TryGetValue("Level", out var rank) && rank.Length > 0 &&
+            panel.TryGetValue("LabeledTitle", out var labeled))
+        {
+            if (!fields.TryAdd("LabeledTitle", labeled) && fields["LabeledTitle"] != labeled)
+                fields["LabeledTitle"] = "";
+        }
+        if (panel.TryGetValue("Ascendancy", out var title))
+        {
+            if (title.Length == 0) fields["Ascendancy"] = "";
+            else CollectSheetField(fields, "Ascendancy", title);
+        }
+    }
+
+    private Dictionary<string, string> ReadSheet(nint game, string name)
     {
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var root = Ptr(game + Poe2.InGameState.UiRoot);
         if (root == 0) return fields;
-        var queue = new Queue<nint>();
+        var panels = new List<Dictionary<string, string>>();
+        var queue = new Queue<(nint Element, Dictionary<string, string>? Panel)>();
         var seen = new HashSet<nint> { root };
-        queue.Enqueue(root);
+        queue.Enqueue((root, null));
         var timer = Stopwatch.StartNew();
-        while (queue.TryDequeue(out var parent) && timer.ElapsedMilliseconds < 150 && seen.Count < 5000)
+        while (queue.TryDequeue(out var current) && timer.ElapsedMilliseconds < 150 && seen.Count < 5000)
         {
+            var parent = current.Element;
             if (!ChildSpan(parent, out var first, out var count) || count > 512) continue;
             string? previous = null;
             for (int i = 0; i < count; i++)
             {
                 var child = Ptr(first + i * 8);
-                if (child == 0 || !seen.Add(child) || Ptr(child + Poe2.UiElement.Self) != child || !IsVisible(child)) continue;
-                queue.Enqueue(child);
+                if (child == 0 || !seen.Add(child) || Ptr(child + Poe2.UiElement.Self) != child || !IsVisible(child)) { previous = null; continue; }
+                var panel = current.Panel;
+                if (panel == null)
+                {
+                    panel = new(StringComparer.OrdinalIgnoreCase);
+                    panels.Add(panel);
+                }
+                queue.Enqueue((child, panel));
                 var text = ReadStdWString(child + Poe2.UiElement.Text).Trim();
-                if (text.Length is 0 or > 80) continue;
-                if (previous != null) CollectSheetField(fields, previous, text);
-                CollectSheetField(fields, text, null);
+                if (text.Length is 0 or > 80) { previous = null; continue; }
+                if (text.Equals(name, StringComparison.OrdinalIgnoreCase)) panel["PlayerName"] = "matched";
+                if (previous != null && parent != root)
+                {
+                    CollectSheetField(fields, previous, text);
+                    CollectSheetField(panel, previous, text);
+                    CollectStatsLabel(panel, previous, text);
+                    if (previous.TrimEnd(':').ToLowerInvariant() is "level" or "уровень")
+                        CollectSheetField(panel, previous + " " + text, null);
+                }
+                // Bare titles need nearby sheet attributes. Explicit key/value labels stand on their own.
+                CollectSheetField(fields, text, "");
+                CollectSheetField(panel, text, null);
+                CollectStatsLabel(panel, text, null);
                 previous = text;
             }
         }
+        foreach (var panel in panels) MergeStatsPanel(fields, panel);
         return fields;
     }
 }
