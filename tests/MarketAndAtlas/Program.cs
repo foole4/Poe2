@@ -82,6 +82,33 @@ foreach (var title in new[] { "Witchhunter", "Gemling Legionnaire", "Tactician",
         stats["Ascendancy"] == title, "Mercenary title with defensive sheet rows");
 }
 
+foreach (var (header, expected) in new[] { ("Level 94 Martial Artist", "Martial Artist"),
+    ("Invoker · Level 94", "Invoker"), ("Уровень 94 Служитель Чаюлы", "Служитель Чаюлы") })
+{
+    stats.Clear();
+    var panel = new Dictionary<string, string> { ["PlayerName"] = "matched" };
+    Poe2Live.CollectSheetField(panel, header, null);
+    Poe2Live.MergeStatsPanel(stats, panel);
+    Check(Poe2Live.ResolveStatsClass(monkMeta, stats) != null && stats["Ascendancy"] == expected &&
+        Poe2Live.TakeSheetLevel(stats) == 94, "Named character header without unrelated attributes");
+}
+foreach (var title in new[] { "New Test Path", "Новый путь" })
+{
+    stats.Clear();
+    var panel = new Dictionary<string, string>();
+    Poe2Live.CollectStatsLabel(panel, "Ascendancy", title);
+    Poe2Live.CollectSheetField(panel, "Level 94", null);
+    Poe2Live.MergeStatsPanel(stats, panel);
+    Check(stats.Count == 0, "No new title from an unrelated panel");
+    panel["PlayerName"] = "matched";
+    Poe2Live.MergeStatsPanel(stats, panel);
+    Poe2Live.ResolveStatsClass(monkMeta, stats);
+    Check(stats["Ascendancy"] == title, "New labeled title requires matching character and valid level");
+}
+stats.Clear();
+Poe2Live.CollectSheetField(stats, "Level 117", null);
+Check(Poe2Live.TakeSheetLevel(stats) == null, "Invalid level rejected");
+
 // Steam 27464856, I Want Exalted / I Have Chaos. Unpriced remainder excluded.
 var offers = ExchangeGuide.Ladder([
     new Entry(164, 1, 164), new Entry(324, 1, 2592), new Entry(163, 1, 652),

@@ -1025,7 +1025,7 @@ function renderCharacter(c){
     ? (navigator.language.startsWith('ru')?'Название возвышения не распознано':'Ascendancy title not recognized')
     : unavailable;
   const fields=[['Name',c.name],['Class',c.characterClass||unavailable],['Ascendancy',sheet.Ascendancy||sheet.ascendancy||missingTitle],
-    ['Level',c.level||null],['League',c.league],['Area',c.area||c.code],['Area level',c.areaLevel||null],
+    ['Level',c.level||unavailable],['League',c.league],['Area',c.area||c.code],['Area level',c.areaLevel||null],
     ['Life',v&&v.hpCur+' / '+v.hpUnreserved],['Mana',v&&v.manaCur+' / '+v.manaUnreserved],
     ['Energy shield',v&&v.esCur+' / '+v.esUnreserved],
     ['Position',c.x!=null&&c.y!=null?Math.round(c.x)+', '+Math.round(c.y):null]];
