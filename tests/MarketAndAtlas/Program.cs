@@ -13,6 +13,9 @@ static void Check(bool pass, string message)
     if (!pass) throw new InvalidOperationException(message);
 }
 
+RecoveryChecks.Run();
+MemoryGuard.Run();
+
 // Dashboard network boundary, inventory geometry and visible sheet text.
 var lanHost = System.Net.IPAddress.Parse("192.168.1.5");
 var lan = new LanAccess(lanHost, 25);

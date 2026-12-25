@@ -10,3 +10,4 @@
 - [MarketAndAtlas/Program.cs](../tests/MarketAndAtlas/Program.cs) — офлайн-регрессии с `Check` для обмена, Atlas, цен, навигации и других функций. Команды в [AGENTS.md](../AGENTS.md).
 
 Справка по [восстановлению после патча](../docs/poe2-1.0-recovery.md) и [данным кампании](../docs/campaign-data-pipeline.md).
+- [Recover.cmd](../Recover.cmd) → VerifyProfile → Research/ProfileRecovery → Core/Game/RecoveryLayout и Poe2Live.Profile. Статический контроль чтений в tests/MarketAndAtlas/MemoryGuard.cs.

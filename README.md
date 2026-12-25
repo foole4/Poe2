@@ -147,6 +147,11 @@ Three projects:
 
 ## Offsets & patches
 
+**Diagnostic preview** — from a Windows source checkout with .NET 10 SDK and one character
+in a loaded zone, run `Recover.cmd`. It checks three area fields and never launches the overlay.
+See the [coverage matrix, profile checks and rollback procedure](docs/recovery-profiles.md).
+Existing launch commands do not consume these profiles.
+
 See the [patch notes](docs/poe2-1.0-recovery.md) for Steam build `27464856`, including live
 Atlas, exchange and hover checks, plus the original launch recovery procedure.
 

@@ -28,6 +28,9 @@ Console.WriteLine($"Attached to {process.ProcessName} (PID {process.ProcessId})"
 Console.WriteLine($"Main module base: 0x{process.MainModuleBase:X16}  size: 0x{process.MainModuleSize:X}");
 var reader = new MemoryReader(process);
 
+if (HasFlag(args, "--verify-profile"))
+    return ProfileRecovery.Run(process, reader, HasFlag(args, "--rollback-profile"));
+
 if (HasFlag(args, "--aob"))
     return RunAobScan(process, reader);
 
