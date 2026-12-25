@@ -8,7 +8,7 @@ using POE2Radar.Overlay.Config;
 namespace POE2Radar.Overlay.Web;
 
 /// <summary>
-/// Tiny read-only HTTP API for live troubleshooting (the PoE2 stand-in for POEMCP). Serves the
+/// Local dashboard and LAN read-only HTTP API for live troubleshooting (the PoE2 stand-in for POEMCP). Serves the
 /// latest <see cref="RadarState"/> published by <see cref="RadarApp"/> each world tick.
 ///
 /// Endpoints (localhost:7777, read-only — no CORS header, so only the same-origin dashboard can read them):
@@ -37,6 +37,9 @@ namespace POE2Radar.Overlay.Web;
 /// </summary>
 public sealed class ApiServer : IDisposable
 {
+    private readonly List<LanAccess> _lan = new();
+    private readonly int _port;
+    private readonly Func<bool, object?>? _character;
     private readonly HttpListener _listener = new();
     private readonly Func<RadarState> _state;
     private readonly RadarSettings _settings;
@@ -56,7 +59,7 @@ public sealed class ApiServer : IDisposable
     private readonly Func<object>? _prices;
     // Atlas map-data provider (catalog + current-region map set). Read-only, computed on demand (it
     // scans memory + caches), returns a JSON-ready object. Null when atlas reading is unavailable.
-    private readonly Func<object>? _atlas;
+    private readonly Func<bool, object>? _atlas;
     // Atlas node selection (element addresses) to highlight in-game; draw-only, loopback-gated.
     private readonly Action<IReadOnlyList<long>>? _atlasSelect;
     // Atlas highlight rules (tag + colour + track/arrow) — only matching nodes draw in-game; loopback-gated.
@@ -83,15 +86,18 @@ public sealed class ApiServer : IDisposable
         Func<IReadOnlyList<string>> tilesProvider,
         Func<IReadOnlyList<string>> knownModsProvider,
         Func<object>? pricesProvider = null,
-        Func<object>? atlasProvider = null,
+        Func<bool, object>? atlasProvider = null,
         Action<IReadOnlyList<long>>? atlasSelect = null,
         Action<IReadOnlyList<(string tag, string color, bool track, bool nav, bool arrow)>>? atlasHighlight = null,
         Func<object>? versionProvider = null,
         int port = 7777,
         Func<object>? expeditionProvider = null,
         Func<string, object>? expeditionAction = null,
-        Func<object>? stashProvider = null)
+        Func<object>? stashProvider = null,
+        Func<bool, object?>? characterProvider = null)
     {
+        _port = port;
+        _character = characterProvider;
         _state = state;
         _atlas = atlasProvider;
         _atlasSelect = atlasSelect;
@@ -116,6 +122,23 @@ public sealed class ApiServer : IDisposable
     public void Start()
     {
         _listener.Start();
+        // Add individual prefixes after localhost starts so a denied LAN binding cannot disable it.
+        try
+        {
+            foreach (var lan in LanAccess.Interfaces().Distinct())
+            {
+                var url = $"http://{lan.Address}:{_port}/";
+                try
+                {
+                    _listener.Prefixes.Add(url);
+                    _lan.Add(lan);
+                    Console.WriteLine($"LAN dashboard (read-only, includes character and inventory): {url}");
+                }
+                catch (HttpListenerException ex) { Console.Error.WriteLine($"LAN {url}: {ex.Message}"); }
+            }
+        }
+        catch (System.Net.NetworkInformation.NetworkInformationException ex)
+        { Console.Error.WriteLine($"LAN discovery failed: {ex.Message}"); }
         _running = true;
         var t = new Thread(Loop) { IsBackground = true, Name = "POE2Radar.Api" };
         t.Start();
@@ -129,12 +152,26 @@ public sealed class ApiServer : IDisposable
             try { ctx = _listener.GetContext(); }
             catch { return; } // listener stopped
             try { Handle(ctx); }
-            catch (Exception ex) { TryWrite(ctx, 500, JsonSerializer.Serialize(new { error = ex.Message }, Json)); }
+            catch (Exception ex) { TryWrite(ctx, 500, JsonSerializer.Serialize(new { error = ctx.Request.IsLocal ? ex.Message : "Dashboard request failed" }, Json)); }
         }
     }
 
     private void Handle(HttpListenerContext ctx)
     {
+        var req = ctx.Request;
+        var peer = req.RemoteEndPoint!.Address;
+        if (peer.IsIPv4MappedToIPv6) peer = peer.MapToIPv4();
+        var local = req.LocalEndPoint!.Address;
+        if (local.IsIPv4MappedToIPv6) local = local.MapToIPv4();
+        var loopback = IPAddress.IsLoopback(peer) && IPAddress.IsLoopback(local);
+        if (loopback ? !IsLoopbackHost(req) :
+            !_lan.Any(lan => lan.Allows(local, peer, req.UserHostName, _port, req.HttpMethod)))
+        {
+            Write(ctx, 403, "{}");
+            return;
+        }
+        ctx.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
+        ctx.Response.Headers["X-Frame-Options"] = "DENY";
         var path = ctx.Request.Url?.AbsolutePath ?? "/";
         var q = ctx.Request.QueryString;
         var s = _state();
@@ -145,8 +182,13 @@ public sealed class ApiServer : IDisposable
                 WriteHtml(ctx, DashboardHtml.Page);
                 break;
 
+            case "/api/test/inventory":
+            case "/api/test/stats":
+                Write(ctx, 200, JsonSerializer.Serialize(s.InGame ? _character?.Invoke(path.EndsWith("/inventory")) : null, Json));
+                break;
+
             case "/health":
-                Write(ctx, 200, JsonSerializer.Serialize(new { ok = true, inGame = s.InGame, pid = Environment.ProcessId }, Json));
+                Write(ctx, 200, JsonSerializer.Serialize(new { ok = true, inGame = s.InGame, pid = loopback ? Environment.ProcessId : (int?)null }, Json));
                 break;
 
             case "/state":
@@ -243,7 +285,7 @@ public sealed class ApiServer : IDisposable
                     .Take(limit)
                     .Select(e => new
                     {
-                        id = e.Id, addr = $"0x{e.Address:X}", category = e.Category.ToString(), metadata = e.Metadata, minimapIconId = e.MinimapIconId,
+                        id = e.Id, addr = loopback ? $"0x{e.Address:X}" : null, category = e.Category.ToString(), metadata = e.Metadata, minimapIconId = e.MinimapIconId,
                         name = Poe2Live.IsSupplyChest(e.Metadata) ? Poe2Live.SupplyChestName : EntityNameResolver.Shared.ResolveOrShorten(e.Metadata),
                         poi = e.Poi, iconComplete = e.IconComplete, opened = e.Opened, reaction = e.Reaction, friendly = e.IsFriendly, rarity = e.Rarity.ToString(),
                         mods = e.ModList, itemArt = e.ItemArt, itemName = e.ItemName,
@@ -382,7 +424,7 @@ public sealed class ApiServer : IDisposable
                 // Inspection view of the atlas map-data we can read (catalog + current-region map set).
                 // Read-only; the provider scans + caches, so the first call after entering the atlas
                 // may take a moment. Returns {located:false,...} when the catalog can't be found.
-                Write(ctx, 200, JsonSerializer.Serialize(_atlas?.Invoke() ?? new { located = false, note = "atlas reader unavailable" }, Json));
+                Write(ctx, 200, JsonSerializer.Serialize(_atlas?.Invoke(loopback) ?? new { located = false, note = "atlas reader unavailable" }, Json));
                 break;
 
             case "/api/atlas-select":

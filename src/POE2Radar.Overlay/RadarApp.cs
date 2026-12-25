@@ -658,10 +658,12 @@ public sealed class RadarApp : IDisposable
         _modCatalog = new ModCatalog(Path.Combine(ConfigDir, "known_mods.json"));
         _priceBook = new Pricing.PriceBook(Path.Combine(ConfigDir, "price_cache.json"), _settings.GroundItems.League);
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
+        // Only the serial HTTP loop uses this reader. Dashboard polling never blocks the render loop.
+        var dashboard = new Poe2Live(new MemoryReader(process), gameStateSlot);
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
                              SetAtlasHighlight, VersionJson, _settings.ApiPort, ExpeditionJson, HandleExpeditionAction,
-                             () => _itemPanels.CurrentValues);
+                             () => _itemPanels.CurrentValues, dashboard.ReadDashboard);
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
@@ -3021,7 +3023,7 @@ public sealed class RadarApp : IDisposable
 
     /// <summary>API (/api/atlas): a JSON-ready snapshot of the atlas map-data we can read — the full
     /// WorldAreas catalog and the separately observed live node graph.</summary>
-    private object AtlasJson()
+    private object AtlasJson(bool loopback)
     {
         var nodes = _inGameStateForApi != 0 ? _atlas.ReadNodes(_inGameStateForApi) : new List<Poe2Atlas.AtlasNodeLive>();
         var d = _atlas.Read(_lastAreaInstance, nodes);
@@ -3030,10 +3032,10 @@ public sealed class RadarApp : IDisposable
         {
             located = d.Located,
             note = d.Note,
-            catalogAddr = $"0x{d.CatalogAddr:X}",
+            catalogAddr = loopback ? $"0x{d.CatalogAddr:X}" : null,
             catalogCount = d.CatalogCount,
             regionCount = d.Region.Count,
-            catalog = d.Catalog.Select(m => new { id = m.Id, code = m.Code, name = m.Name, kind = m.Kind, parsedObj = $"0x{m.ParsedObj:X}" }),
+            catalog = d.Catalog.Select(m => new { id = m.Id, code = m.Code, name = m.Name, kind = m.Kind, parsedObj = loopback ? $"0x{m.ParsedObj:X}" : null }),
             region = d.Region.Select(r => new { code = r.Code, name = r.Name, kind = r.Kind }),
             nodes = new
             {
@@ -3095,7 +3097,7 @@ public sealed class RadarApp : IDisposable
                 .Take(2000)
                 .Select(n => new
                 {
-                    el = ((long)n.Element).ToString(), // unique stable key (element address) for selection
+                    el = loopback ? ((long)n.Element).ToString() : $"{n.GridX},{n.GridY}",
                     id = n.Id, biome = (int)n.Biome, type = n.IconType, hasContent = n.HasContent,
                     unlocked = n.Unlocked, visited = n.Visited, visible = n.Visible,
                     accessible = n.Accessible, completed = n.Completed, kind = n.Kind,

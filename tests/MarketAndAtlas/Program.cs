@@ -13,6 +13,25 @@ static void Check(bool pass, string message)
     if (!pass) throw new InvalidOperationException(message);
 }
 
+// Dashboard network boundary, inventory geometry and visible sheet text.
+var lanHost = System.Net.IPAddress.Parse("192.168.1.5");
+var lan = new LanAccess(lanHost, 25);
+bool LanRequest(string ip, string host = "192.168.1.5:7777", string method = "GET") =>
+    lan.Allows(lanHost, System.Net.IPAddress.Parse(ip), host, 7777, method);
+Check(LanRequest("192.168.1.126") && !LanRequest("192.168.1.128"), "LAN checks non-byte subnet boundaries");
+Check(!LanRequest("192.168.1.20", method: "POST") && !LanRequest("192.168.1.20", "localhost:7777") &&
+    !LanRequest("192.168.1.20", "example.org:7777") && !LanRequest("8.8.8.8"), "LAN is read-only and host-bound");
+Check(Poe2Live.ValidBackpackRect(11, 4, 12, 5) && Poe2Live.ValidBackpackRect(0, 0, 2, 4) &&
+    !Poe2Live.ValidBackpackRect(0, 0, 13, 1) && !Poe2Live.ValidBackpackRect(0, 5, 1, 6) &&
+    !Poe2Live.ValidBackpackRect(1, 1, 1, 2), "Backpack bounds and multi-cell items");
+var sheetFields = new Dictionary<string, string>();
+Poe2Live.CollectSheetField(sheetFields, "Dexterity", "135");
+Poe2Live.CollectSheetField(sheetFields, "Сопротивление огню: 75%", null);
+Poe2Live.CollectSheetField(sheetFields, "Титан", null);
+Poe2Live.CollectSheetField(sheetFields, "Chat", "123");
+Check(sheetFields.Count == 3 && sheetFields["Dexterity"] == "135" && sheetFields["Сопротивление огню"] == "75%" &&
+    sheetFields["Ascendancy"] == "Титан", "Only recognized character sheet data is exported");
+
 // Steam 27464856, I Want Exalted / I Have Chaos. Unpriced remainder excluded.
 var offers = ExchangeGuide.Ladder([
     new Entry(164, 1, 164), new Entry(324, 1, 2592), new Entry(163, 1, 652),

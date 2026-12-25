@@ -347,6 +347,38 @@ internal static class DashboardHtml
   .navrow.sel .navname{color:var(--gold-bright)}
   .navtag{font-size:9px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-faint); border:1px solid var(--line-soft); border-radius:10px; padding:2px 8px; flex:none}
   .navdist{font-family:"Cinzel","Georgia",serif; color:var(--ink-dim); font-size:13px; min-width:48px; text-align:right; flex:none}
+  .tabs{flex-wrap:wrap}
+  .tab{white-space:nowrap}
+  .test-layout{display:grid; grid-template-columns:136px minmax(0,1fr); gap:22px; max-width:1080px}
+  .test-menu{display:flex; flex-direction:column; gap:6px}
+  .test-menu button{background:var(--panel); color:var(--ink-dim); border:1px solid var(--line);
+    padding:13px 10px; text-align:left; cursor:pointer; font:inherit}
+  .test-menu [aria-pressed=true]{color:var(--gold-bright); border-left:3px solid var(--gold); background:var(--panel2)}
+  .test-layout h3{margin:0 0 12px; font:20px Georgia,serif; color:var(--gold-bright)}
+  .test-note{color:var(--ink-dim); margin:8px 0 14px; overflow-wrap:anywhere}
+  #pack{display:grid; grid-template-columns:repeat(12,1fr); grid-template-rows:repeat(5,1fr);
+    aspect-ratio:12/5; background:var(--line); gap:1px; border:1px solid var(--line)}
+  #pack span{background:radial-gradient(var(--panel),var(--bg))}
+  #pack button{z-index:1; background:#24211b; border:1px solid currentColor; padding:2px; min-width:0;
+    min-height:0; overflow:hidden; text-overflow:ellipsis; font:inherit; font-size:clamp(10px,1vw,14px); cursor:pointer}
+  #pack button:hover,#pack button[aria-pressed=true]{background:#493820; outline:2px solid var(--gold-bright); outline-offset:-2px}
+  #packInfo{margin-top:14px; overflow-wrap:anywhere; white-space:pre-line}
+  #statRows{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:8px}
+  #statRows div,#packInfo{padding:12px; background:var(--panel); border:1px solid var(--line); overflow-wrap:anywhere}
+  #statRows small{display:block; color:var(--ink-dim); letter-spacing:.05em; margin-bottom:3px}
+  #statRows b{font-size:16px; font-weight:normal}
+  @media(max-width:900px){
+    .shell{height:100dvh}
+    .body{grid-template-columns:minmax(0,1fr)}
+    aside,.area-chip{display:none}
+    header,.view{padding:12px}
+    .tabs{padding:5px 6px 0}
+    .tab{padding:9px 8px; font-size:11px; letter-spacing:.06em}
+    .test-layout{grid-template-columns:78px minmax(0,1fr); gap:8px}
+    .test-menu button{font-size:11px; padding:12px 5px}
+    #pack button{font-size:10px; padding:0}
+    .test-layout h3{font-size:17px}
+  }
 </style>
 </head>
 <body>
@@ -411,7 +443,29 @@ internal static class DashboardHtml
         <button class="tab" data-tab="expedition">Expedition</button>
         <button class="tab" data-tab="value">Item Value</button>
         <button class="tab" data-tab="settings">Settings</button>
+        <button class="tab" data-tab="test">Test</button>
       </div>
+
+      <section class="view" data-view="test" hidden>
+        <div class="test-layout">
+          <nav class="test-menu" aria-label="Test">
+            <button data-test="inventory" aria-pressed="true">Inventory</button>
+            <button data-test="stats" aria-pressed="false">Stats</button>
+          </nav>
+          <div>
+            <h3 id="testTitle">Inventory</h3>
+            <div id="testStatus" class="test-note" role="status"></div>
+            <div id="inventoryView">
+              <div id="pack" aria-label="Inventory 12 × 5"></div>
+              <div id="packInfo" aria-live="polite"></div>
+            </div>
+            <div id="statsView" hidden>
+              <div id="statRows"></div>
+              <p class="test-note">Open the character sheet in game for additional attributes. Only recognized visible labels are shown. — means unavailable.</p>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <section class="view" data-view="filters">
         <div class="panel-grid">
@@ -904,6 +958,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{
   activeTab=t.dataset.tab;
   $$('.tab').forEach(x=>x.classList.toggle('on',x===t));
   $$('.view').forEach(v=>v.hidden = v.dataset.view!==activeTab);
+  if(activeTab==='test') pollTest();
   if(activeTab==='settings') loadSettings();
   if(activeTab==='value'){ loadSettings(); pollPrices(); }
   if(activeTab==='filters') loadFilters();
@@ -915,6 +970,82 @@ $$('.tab').forEach(t=>t.onclick=()=>{
 /* ── polling (left rail vitals/zone/census) ── */
 async function getJSON(u){ const r=await fetch(u,{cache:'no-store'}); if(!r.ok) throw 0; return r.json(); }
 function setConn(live){ $('#conn').classList.toggle('live',live); $('#connTxt').textContent = live?'live':'offline'; }
+
+let testMode='inventory', testRequest=0, selectedItem='', lastPack='';
+$$('[data-test]').forEach(button=>button.onclick=()=>{
+  testMode=button.dataset.test;
+  $$('[data-test]').forEach(b=>b.setAttribute('aria-pressed',b===button));
+  $('#testTitle').textContent=button.textContent;
+  $('#inventoryView').hidden=testMode!=='inventory';
+  $('#statsView').hidden=testMode!=='stats';
+  $('#testStatus').textContent='Loading…';
+  pollTest();
+});
+
+function renderBackpack(items){
+  const signature=JSON.stringify(items);
+  if(signature===lastPack) return;
+  lastPack=signature;
+  const pack=$('#pack'), info=$('#packInfo');
+  pack.replaceChildren();
+  info.textContent=items?.length?'Select an item for details.':'—';
+  for(let i=0;i<60;i++){
+    const slot=document.createElement('span');
+    slot.style.gridArea=(1+Math.floor(i/12))+' / '+(1+i%12);
+    pack.append(slot);
+  }
+  for(const item of items||[]){
+    const b=document.createElement('button');
+    const key=[item.x,item.y,item.metadata].join(':');
+    b.style.gridArea=(item.y+1)+' / '+(item.x+1)+' / span '+item.height+' / span '+item.width;
+    b.style.color='var(--'+item.rarity.toLowerCase()+',var(--ink))';
+    b.textContent=item.stack>1?'×'+item.stack:item.name.slice(0,2);
+    b.title=item.name+' × '+item.stack;
+    b.setAttribute('aria-label',b.title);
+    b.onclick=()=>{
+      selectedItem=key;
+      $$('#pack button').forEach(other=>other.setAttribute('aria-pressed',other===b));
+      info.textContent=[b.title,item.rarity+' · '+(item.identified?'Identified':'Unidentified'),
+        'Column '+(item.x+1)+' · Row '+(item.y+1)+' · '+item.width+' × '+item.height,
+        'Item level '+(item.level??'—')+' · Sockets '+(item.sockets??'—'),item.metadata].join('\n');
+    };
+    pack.append(b);
+    if(key===selectedItem) b.click();
+  }
+}
+function renderCharacter(c){
+  const rows=$('#statRows');
+  rows.replaceChildren();
+  if(!c) return;
+  const v=c.vitals, sheet=c.sheet||{};
+  const fields=[['Name',c.name],['Class',c.characterClass],['Ascendancy',sheet.Ascendancy??sheet.ascendancy],
+    ['Level',c.level||null],['League',c.league],['Area',c.area||c.code],['Area level',c.areaLevel||null],
+    ['Life',v&&v.hpCur+' / '+v.hpUnreserved],['Mana',v&&v.manaCur+' / '+v.manaUnreserved],
+    ['Energy shield',v&&v.esCur+' / '+v.esUnreserved],
+    ['Position',c.x!=null&&c.y!=null?Math.round(c.x)+', '+Math.round(c.y):null]];
+  for(const [label,value] of fields.concat(Object.entries(sheet).filter(([k])=>k.toLowerCase()!=='ascendancy'))){
+    const row=document.createElement('div'), k=document.createElement('small'), val=document.createElement('b');
+    k.textContent=label;
+    val.textContent=value==null||value===''?'—':value;
+    row.append(k,val); rows.append(row);
+  }
+}
+async function pollTest(){
+  const id=++testRequest;
+  let data, message='Enter a zone with your character.';
+  try{ data=await getJSON('/api/test/'+testMode); }
+  catch{ message='Unable to read character data.'; }
+  if(id!==testRequest||activeTab!=='test') return;
+  if(testMode==='inventory'){
+    renderBackpack(data?.items);
+    if(data) message=(data.name||'Inventory')+' · '+(data.items==null?'Inventory unavailable':
+      data.items.length+' items · 12 × 5'+(data.complete?'':' · Partial read'));
+  }else{
+    renderCharacter(data);
+    if(data) message='Character overview';
+  }
+  $('#testStatus').textContent=message;
+}
 
 async function tick(){
   try{
@@ -2064,9 +2195,18 @@ function wireExpedition(){
   $$('[data-exps]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exps]=el.value; saveExpedition(); }));
 }
 
+if(!['localhost','127.0.0.1','[::1]'].includes(location.hostname)){
+  const notice=document.createElement('small');
+  notice.textContent='LAN · Read only';
+  $('.mark').append(notice);
+  $('[data-tab="test"]').click();
+}
 wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireExpedition();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
-tick(); setInterval(tick, 1000);
+tick(); setInterval(()=>{
+  tick();
+  if(activeTab==='test'&&!document.hidden) pollTest();
+}, 1000);
 checkVersion();
 </script>
 </body>
