@@ -1,0 +1,25 @@
+name: verify
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-regression:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build solution
+        run: dotnet build POE2Radar.slnx -c Release --verbosity quiet
+      - name: Run offline regressions
+        run: dotnet run --project tests/MarketAndAtlas -c Release
