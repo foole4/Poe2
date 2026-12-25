@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Stage', 'Preflight', 'GoLive', 'Launch', 'Reload', 'Probe', 'Watch', 'Status', 'Stop')]
+    [ValidateSet('VerifyProfile', 'RollbackProfile', 'Stage', 'Preflight', 'GoLive', 'Launch', 'Reload', 'Probe', 'Watch', 'Status', 'Stop')]
     [string]$Action = 'Launch',
     [ValidateSet('Root', 'Core', 'Fields', 'Map', 'Tiles', 'Entities', 'Loot', 'Inventory', 'Atlas', 'Ritual', 'Monolith', 'Runeforge', 'Vitals')]
     [string]$Feature = 'Core',
@@ -166,8 +166,23 @@ function Start-CandidateOverlay {
 Write-Host "Logs: $logDirectory"
 $deploymentLock = $null
 try {
-    if ($Action -in @('Stage', 'GoLive', 'Launch', 'Reload', 'Stop')) {
+    if ($Action -in @('VerifyProfile', 'RollbackProfile', 'Stage', 'GoLive', 'Launch', 'Reload', 'Stop')) {
         $deploymentLock = [IO.File]::Open((Join-Path $candidateRoot 'deploy.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    }
+    if ($Action -in @('VerifyProfile', 'RollbackProfile')) {
+        # Isolate diagnostics from prepared-build.txt and any running managed overlay.
+        $game = Get-GameClient
+        $project = Join-Path $PSScriptRoot 'src/POE2Radar.Research/POE2Radar.Research.csproj'
+        $probeArgs = @('--pid', "$($game.Id)", '--verify-profile')
+        if ($Action -eq 'RollbackProfile') { $probeArgs += '--rollback-profile' }
+        Push-Location $PSScriptRoot
+        try {
+            & dotnet run --project $project -c Release -- @probeArgs 2>&1 |
+                Tee-Object -FilePath (Join-Path $logDirectory 'profile.log') | Out-Host
+            $code = $LASTEXITCODE
+        }
+        finally { Pop-Location }
+        exit $code
     }
     if ($Action -eq 'Status') {
         Get-ManagedOverlay | Select-Object Id, Path
