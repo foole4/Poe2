@@ -1018,7 +1018,10 @@ function renderCharacter(c){
   rows.replaceChildren();
   if(!c) return;
   const v=c.vitals, sheet=c.sheet||{};
-  const fields=[['Name',c.name],['Class',c.characterClass],['Ascendancy',sheet.Ascendancy??sheet.ascendancy],
+  const unavailable=navigator.language.startsWith('ru')
+    ? 'Не определено. Откройте панель персонажа в игре.'
+    : 'Not detected. Open the character sheet in game.';
+  const fields=[['Name',c.name],['Class',c.characterClass||unavailable],['Ascendancy',sheet.Ascendancy||sheet.ascendancy||unavailable],
     ['Level',c.level||null],['League',c.league],['Area',c.area||c.code],['Area level',c.areaLevel||null],
     ['Life',v&&v.hpCur+' / '+v.hpUnreserved],['Mana',v&&v.manaCur+' / '+v.manaUnreserved],
     ['Energy shield',v&&v.esCur+' / '+v.esUnreserved],

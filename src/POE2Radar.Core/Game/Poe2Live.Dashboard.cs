@@ -27,9 +27,8 @@ public sealed partial class Poe2Live
         }
         else
         {
-            var meta = ReadMetadata(player).Split('/');
-            var characterClass = meta is ["Metadata", "Characters", var id, ..] ? id : null;
             var sheet = ReadSheet(game);
+            var characterClass = ResolveStatsClass(ReadMetadata(player), sheet);
             var pos = PlayerGrid(player);
             result = new
             {
@@ -118,15 +117,74 @@ public sealed partial class Poe2Live
     {
         var match = SheetField.Match(label);
         if (!match.Success && value != null) match = SheetField.Match(label + " " + value);
-        if (match.Success) fields.TryAdd(match.Groups[1].Value, match.Groups[2].Value);
-        if (label is "Titan" or "Warbringer" or "Smith of Kitava" or "Deadeye" or "Pathfinder" or
-            "Invoker" or "Acolyte of Chayula" or "Blood Mage" or "Infernalist" or "Lich" or
-            "Stormweaver" or "Chronomancer" or "Witchhunter" or "Gemling Legionnaire" or
-            "Tactician" or "Amazon" or "Ritualist" or "Shaman" or "Oracle" or "Disciple of Varashta" or
-            "Титан" or "Вестник войны" or "Кузнец Китавы" or "Снайпер" or "Следопыт" or "Призыватель" or
-            "Служитель Чаюлы" or "Маг крови" or "Инферналист" or "Лич" or "Ткач бурь" or "Хрономант" or
-            "Охотник на ведьм" or "Легионер-самоцветчик" or "Тактик" or "Амазонка" or "Ритуалист" or "Шаман" or "Оракул")
-            fields.TryAdd("Ascendancy", label);
+        if (match.Success)
+        {
+            fields.TryAdd(match.Groups[1].Value, match.Groups[2].Value);
+            return;
+        }
+
+        // Read only known values. The UI walk also visits chat, other players and skill trees.
+        var parts = label.Split(':', 2, StringSplitOptions.TrimEntries);
+        var key = parts[0].ToLowerInvariant() switch
+        {
+            "class" or "класс" => "Class",
+            "ascendancy" or "ascendancy class" or "возвышение" or "восхождение" or "класс восхождения" => "Ascendancy",
+            _ => null
+        };
+        if (key == null)
+        {
+            if (value == null && StatsClasses.Any(c => c.Ascendancies.Contains(label)))
+                fields.TryAdd("Ascendancy", label);
+            return;
+        }
+        var text = parts.Length == 2 && parts[1].Length > 0 ? parts[1] : value?.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        foreach (var entry in StatsClasses)
+        {
+            var names = key == "Class" ? entry.Names : entry.Ascendancies;
+            var known = names.FirstOrDefault(n => n.Equals(text, StringComparison.OrdinalIgnoreCase));
+            if (known == null) continue;
+            if (!fields.TryAdd(key, known) && fields[key] != known) fields[key] = ""; // conflicting labels
+            return;
+        }
+    }
+
+    // Attribute groups are shared (notably Dex and Int). Never derive an ascendancy from a group.
+    private static readonly (string Group, string[] Names, string[] Ascendancies)[] StatsClasses =
+    [
+        ("DexInt", ["Monk", "Монах"], ["Invoker", "Acolyte of Chayula", "Призыватель", "Пробудитель", "Служитель Чаюлы", "Послушник Чаюлы"]),
+        ("Str", ["Warrior", "Воин"], ["Titan", "Warbringer", "Smith of Kitava", "Титан", "Вестник войны", "Кузнец Китавы"]),
+        ("StrDex", ["Mercenary", "Наёмник", "Наемник"], ["Witchhunter", "Gemling Legionnaire", "Tactician", "Охотник на ведьм", "Легионер-самоцветчик", "Тактик"]),
+        ("StrInt", ["Druid", "Друид"], ["Shaman", "Oracle", "Шаман", "Оракул"]),
+        ("Dex", ["Ranger", "Охотница"], ["Deadeye", "Pathfinder", "Снайпер", "Следопыт"]),
+        ("Dex", ["Huntress", "Амазонка"], ["Amazon", "Ritualist", "Амазонка", "Ритуалист"]),
+        ("Int", ["Witch", "Ведьма"], ["Blood Mage", "Infernalist", "Lich", "Маг крови", "Инферналист", "Лич"]),
+        ("Int", ["Sorceress", "Чародейка"], ["Stormweaver", "Chronomancer", "Disciple of Varashta", "Ткач бурь", "Хрономант", "Ученица Варашты"])
+    ];
+
+    public static string? ResolveStatsClass(string metadata, Dictionary<string, string> sheet)
+    {
+        sheet.Remove("Class", out var visible);
+        sheet.Remove("Ascendancy", out var ascendancy);
+        var parts = metadata.Split('/');
+        if (parts is not ["Metadata", "Characters", var group, ..]) return null;
+        var candidates = StatsClasses.Where(c => c.Group.Equals(group, StringComparison.OrdinalIgnoreCase) ||
+            c.Names.Contains(group, StringComparer.OrdinalIgnoreCase)).ToArray();
+        var variant = parts.Length > 3 ? parts[3] : null;
+        var named = candidates.Where(c => c.Names.Contains(variant, StringComparer.OrdinalIgnoreCase)).ToArray();
+        if (named.Length == 1) candidates = named;
+        if (!string.IsNullOrEmpty(visible))
+            candidates = candidates.Where(c => c.Names.Contains(visible)).ToArray();
+        if (!string.IsNullOrEmpty(ascendancy) && visible != "")
+        {
+            var owner = candidates.Where(c => c.Ascendancies.Contains(ascendancy)).ToArray();
+            if (owner.Length == 1)
+            {
+                sheet["Ascendancy"] = ascendancy;
+                return visible ?? owner[0].Names[char.IsAscii(ascendancy[0]) ? 0 : 1];
+            }
+        }
+        return candidates.Length == 1 ? visible ?? candidates[0].Names[0] : null;
     }
 
     private Dictionary<string, string> ReadSheet(nint game)
@@ -142,17 +200,23 @@ public sealed partial class Poe2Live
         {
             if (!ChildSpan(parent, out var first, out var count) || count > 512) continue;
             string? previous = null;
+            var siblings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < count; i++)
             {
                 var child = Ptr(first + i * 8);
-                if (child == 0 || !seen.Add(child) || Ptr(child + Poe2.UiElement.Self) != child || !IsVisible(child)) continue;
+                if (child == 0 || !seen.Add(child) || Ptr(child + Poe2.UiElement.Self) != child || !IsVisible(child)) { previous = null; continue; }
                 queue.Enqueue(child);
                 var text = ReadStdWString(child + Poe2.UiElement.Text).Trim();
-                if (text.Length is 0 or > 80) continue;
+                if (text.Length is 0 or > 80) { previous = null; continue; }
                 if (previous != null) CollectSheetField(fields, previous, text);
-                CollectSheetField(fields, text, null);
+                // Bare titles need nearby sheet attributes. Explicit key/value labels stand on their own.
+                CollectSheetField(fields, text, "");
+                CollectSheetField(siblings, text, null);
                 previous = text;
             }
+            if (siblings.TryGetValue("Ascendancy", out var title) &&
+                siblings.Keys.Count(k => k is "Strength" or "Dexterity" or "Intelligence" or "Сила" or "Ловкость" or "Интеллект") >= 2)
+                CollectSheetField(fields, "Ascendancy", title);
         }
         return fields;
     }

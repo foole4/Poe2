@@ -35,6 +35,38 @@ Poe2Live.CollectSheetField(sheetFields, "Chat", "123");
 Check(sheetFields.Count == 3 && sheetFields["Dexterity"] == "135" && sheetFields["Сопротивление огню"] == "75%" &&
     sheetFields["Ascendancy"] == "Титан", "Only recognized character sheet data is exported");
 
+var stats = new Dictionary<string, string>();
+const string monkMeta = "Metadata/Characters/DexInt/DexIntFour";
+Check(Poe2Live.ResolveStatsClass(monkMeta, stats) == "Monk" && !stats.ContainsKey("Ascendancy"),
+    "Stats translates DexInt without assuming an ascendancy");
+Poe2Live.CollectSheetField(stats, "Ascendancy: invoker", null);
+Check(Poe2Live.ResolveStatsClass(monkMeta, stats) == "Monk" && stats["Ascendancy"] == "Invoker",
+    "English inline ascendancy");
+stats.Clear();
+Poe2Live.CollectSheetField(stats, "Класс:", "Монах");
+Poe2Live.CollectSheetField(stats, "Класс восхождения", "Служитель Чаюлы");
+Check(Poe2Live.ResolveStatsClass(monkMeta, stats) == "Монах" && stats["Ascendancy"] == "Служитель Чаюлы",
+    "Russian class and ascendancy labels");
+stats.Clear();
+Check(Poe2Live.ResolveStatsClass("Metadata/Characters/Int/Unknown", stats) == null &&
+    Poe2Live.ResolveStatsClass("Metadata/Characters/Int/Witch", stats) == "Witch", "Shared group needs additional evidence");
+Poe2Live.CollectSheetField(stats, "Class", "Sorceress");
+Poe2Live.CollectSheetField(stats, "Ascendancy", "Chronomancer");
+Check(Poe2Live.ResolveStatsClass("Metadata/Characters/Int/Unknown", stats) == "Sorceress" &&
+    stats["Ascendancy"] == "Chronomancer", "English sheet disambiguates Int");
+stats.Clear();
+Poe2Live.CollectSheetField(stats, "Класс", "Неизвестно");
+Poe2Live.CollectSheetField(stats, "Возвышение", "Неизвестно");
+Check(Poe2Live.ResolveStatsClass("Metadata/Characters/Future/New", stats) == null && stats.Count == 0,
+    "Unknown class and ascendancy are not exported");
+Poe2Live.CollectSheetField(stats, "Ascendancy", "Titan");
+Check(Poe2Live.ResolveStatsClass(monkMeta, stats) == "Monk" && !stats.ContainsKey("Ascendancy"),
+    "Unrelated ascendancy rejected");
+Poe2Live.CollectSheetField(stats, "Ascendancy", "Invoker");
+Poe2Live.CollectSheetField(stats, "Ascendancy", "Acolyte of Chayula");
+Check(Poe2Live.ResolveStatsClass(monkMeta, stats) == "Monk" && !stats.ContainsKey("Ascendancy"),
+    "Conflicting ascendancies rejected");
+
 // Steam 27464856, I Want Exalted / I Have Chaos. Unpriced remainder excluded.
 var offers = ExchangeGuide.Ladder([
     new Entry(164, 1, 164), new Entry(324, 1, 2592), new Entry(163, 1, 652),
