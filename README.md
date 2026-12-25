@@ -116,6 +116,24 @@ the nearest landmark/POI and **F7** clears routes; **F10** (with the Atlas open)
 hovered tile and sets a route start/end. All other settings live in the dashboard (no calibration
 hotkeys, to avoid accidental presses).
 
+## Dashboard on your home network
+
+F12 opens the local dashboard. On a trusted private network, open the **LAN dashboard** URL
+printed by the overlay on your phone or another PC, for example `http://192.168.1.5:7777/`.
+Use the gaming PC's address. Restart the overlay after an address change. The server accepts
+read-only HTTP requests from the same private IPv4 subnet over Ethernet or Wi-Fi. Only localhost
+can change settings. Everyone on that subnet with access to the port can see your character,
+inventory and dashboard data without a password. Do not forward this port to the internet.
+
+If Windows Firewall blocks access, allow inbound TCP for the dashboard port on the Private
+profile only, scoped to LocalSubnet. Keep the Public profile blocked. Guest Wi-Fi isolation
+may also prevent devices from connecting.
+
+**Test → Inventory** shows the 12 × 5 backpack. Select an item for details.
+**Test → Stats** shows character data, current resources and location. For additional
+attributes and ascendancy, open the character sheet in the game. Recognition is limited to
+supported English and Russian labels. Missing fields are unavailable, not zero.
+
 ## Architecture
 
 Three projects:
