@@ -133,8 +133,18 @@ public sealed partial class Poe2Live
         };
         if (key == null)
         {
-            if (value == null && StatsClasses.Any(c => c.Ascendancies.Contains(label)))
-                fields.TryAdd("Ascendancy", label);
+            if (value == null)
+            {
+                var title = SheetLevel.Replace(label, "").Trim();
+                foreach (var entry in StatsClasses)
+                {
+                    var known = entry.Ascendancies.FirstOrDefault(n => n.Equals(title, StringComparison.OrdinalIgnoreCase));
+                    if (known == null) continue;
+                    if (!fields.TryAdd("Ascendancy", known) && fields["Ascendancy"] != known)
+                        fields["Ascendancy"] = "";
+                    break;
+                }
+            }
             return;
         }
         var text = parts.Length == 2 && parts[1].Length > 0 ? parts[1] : value?.Trim();
@@ -187,37 +197,61 @@ public sealed partial class Poe2Live
         return candidates.Length == 1 ? visible ?? candidates[0].Names[0] : null;
     }
 
+    private static readonly Regex SheetLevel = new(
+        @"^(?:Level|Уровень)\s+\d{1,3}[\s,:·-]+|[\s,:·-]+(?:Level|Уровень)\s+\d{1,3}$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    public static void MergeStatsPanel(Dictionary<string, string> fields, Dictionary<string, string> panel)
+    {
+        // Header and numeric rows can have different parents in the same top-level panel.
+        if (panel.Count(kv => kv.Key is not ("Class" or "Ascendancy")) < 2) return;
+        if (panel.TryGetValue("Ascendancy", out var title))
+        {
+            if (title.Length == 0) fields["Ascendancy"] = "";
+            else CollectSheetField(fields, "Ascendancy", title);
+        }
+    }
+
     private Dictionary<string, string> ReadSheet(nint game)
     {
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var root = Ptr(game + Poe2.InGameState.UiRoot);
         if (root == 0) return fields;
-        var queue = new Queue<nint>();
+        var panels = new List<Dictionary<string, string>>();
+        var queue = new Queue<(nint Element, Dictionary<string, string>? Panel)>();
         var seen = new HashSet<nint> { root };
-        queue.Enqueue(root);
+        queue.Enqueue((root, null));
         var timer = Stopwatch.StartNew();
-        while (queue.TryDequeue(out var parent) && timer.ElapsedMilliseconds < 150 && seen.Count < 5000)
+        while (queue.TryDequeue(out var current) && timer.ElapsedMilliseconds < 150 && seen.Count < 5000)
         {
+            var parent = current.Element;
             if (!ChildSpan(parent, out var first, out var count) || count > 512) continue;
             string? previous = null;
-            var siblings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < count; i++)
             {
                 var child = Ptr(first + i * 8);
                 if (child == 0 || !seen.Add(child) || Ptr(child + Poe2.UiElement.Self) != child || !IsVisible(child)) { previous = null; continue; }
-                queue.Enqueue(child);
+                var panel = current.Panel;
+                if (panel == null)
+                {
+                    panel = new(StringComparer.OrdinalIgnoreCase);
+                    panels.Add(panel);
+                }
+                queue.Enqueue((child, panel));
                 var text = ReadStdWString(child + Poe2.UiElement.Text).Trim();
                 if (text.Length is 0 or > 80) { previous = null; continue; }
-                if (previous != null) CollectSheetField(fields, previous, text);
+                if (previous != null && parent != root)
+                {
+                    CollectSheetField(fields, previous, text);
+                    CollectSheetField(panel, previous, text);
+                }
                 // Bare titles need nearby sheet attributes. Explicit key/value labels stand on their own.
                 CollectSheetField(fields, text, "");
-                CollectSheetField(siblings, text, null);
+                CollectSheetField(panel, text, null);
                 previous = text;
             }
-            if (siblings.TryGetValue("Ascendancy", out var title) &&
-                siblings.Keys.Count(k => k is "Strength" or "Dexterity" or "Intelligence" or "Сила" or "Ловкость" or "Интеллект") >= 2)
-                CollectSheetField(fields, "Ascendancy", title);
         }
+        foreach (var panel in panels) MergeStatsPanel(fields, panel);
         return fields;
     }
 }

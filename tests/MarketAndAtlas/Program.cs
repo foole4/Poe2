@@ -67,6 +67,21 @@ Poe2Live.CollectSheetField(stats, "Ascendancy", "Acolyte of Chayula");
 Check(Poe2Live.ResolveStatsClass(monkMeta, stats) == "Monk" && !stats.ContainsKey("Ascendancy"),
     "Conflicting ascendancies rejected");
 
+foreach (var title in new[] { "Witchhunter", "Gemling Legionnaire", "Tactician", "Охотник на ведьм", "Тактик" })
+{
+    var panel = new Dictionary<string, string>();
+    stats.Clear();
+    Poe2Live.CollectSheetField(panel, title == "Tactician" ? title : "Level 32 " + title.ToUpperInvariant(), null);
+    Poe2Live.MergeStatsPanel(stats, panel);
+    Check(stats.Count == 0, "Isolated title is not a character panel");
+    Poe2Live.CollectSheetField(panel, "Energy Shield", "14");
+    Poe2Live.CollectSheetField(panel, "Spirit", "108");
+    Poe2Live.CollectSheetField(panel, "Armour", "0%");
+    Poe2Live.MergeStatsPanel(stats, panel);
+    Check(Poe2Live.ResolveStatsClass("Metadata/Characters/StrDex/StrDexFour", stats) != null &&
+        stats["Ascendancy"] == title, "Mercenary title with defensive sheet rows");
+}
+
 // Steam 27464856, I Want Exalted / I Have Chaos. Unpriced remainder excluded.
 var offers = ExchangeGuide.Ladder([
     new Entry(164, 1, 164), new Entry(324, 1, 2592), new Entry(163, 1, 652),

@@ -1021,7 +1021,10 @@ function renderCharacter(c){
   const unavailable=navigator.language.startsWith('ru')
     ? 'Не определено. Откройте панель персонажа в игре.'
     : 'Not detected. Open the character sheet in game.';
-  const fields=[['Name',c.name],['Class',c.characterClass||unavailable],['Ascendancy',sheet.Ascendancy||sheet.ascendancy||unavailable],
+  const missingTitle=Object.keys(sheet).length>=2
+    ? (navigator.language.startsWith('ru')?'Название возвышения не распознано':'Ascendancy title not recognized')
+    : unavailable;
+  const fields=[['Name',c.name],['Class',c.characterClass||unavailable],['Ascendancy',sheet.Ascendancy||sheet.ascendancy||missingTitle],
     ['Level',c.level||null],['League',c.league],['Area',c.area||c.code],['Area level',c.areaLevel||null],
     ['Life',v&&v.hpCur+' / '+v.hpUnreserved],['Mana',v&&v.manaCur+' / '+v.manaUnreserved],
     ['Energy shield',v&&v.esCur+' / '+v.esUnreserved],
